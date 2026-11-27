@@ -1,0 +1,39 @@
+# SLA breach definitions.
+#
+# ASSUMPTION: the real contractual thresholds are unknown (internship ended, and no
+# public ARPCE thresholds for OSS KPIs were found). Defaults are derived from the
+# network's own baseline: a threshold is the given percentile of the pooled
+# (all cells) distribution over the reference period, mimicking an SLA negotiated
+# on baseline performance. Every result should be re-checked across `sensitivity`.
+#
+# direction: "max" -> breach when value > threshold (rates that should stay low)
+#            "min" -> breach when value < threshold (success rates)
+# Either `percentile` (fitted on the reference period) or `fixed` must be set.
+
+reference_period:
+  start: "2024-08-21"
+  end: "2025-02-20"   # first 6 months; all backtest test folds come much later
+
+kpis:
+  availability:   {direction: min, fixed: 99.5}   # percentile is degenerate (P2 = 100)
+  erab_drop:      {direction: max, percentile: 98}
+  erab_estab_sr:  {direction: min, percentile: 2}
+  intra_ho_sr:    {direction: min, percentile: 2}  # site-level KPI (same for all 6 cells)
+  irat_ho_sr:     {direction: min, percentile: 2}
+  rrc_sr:         {direction: min, percentile: 2}
+  s1_sr:          {direction: min, percentile: 2}
+  ue_ctx_abn_rel: {direction: max, percentile: 98}
+
+labels:
+  horizon_days: 7        # breach_7d: any breach in days t+1 .. t+horizon
+  min_valid_days: 4      # need >= this many observed future days to call a label 0
+  onset_clear_days: 3    # onset eligible only if days t-2 .. t were all observed and clean
+
+outage:
+  down_availability: 0.0        # at/below: cell fully down, all KPIs and traffic masked
+  traffic_mask_below: 99.0      # below: traffic depressed by outage, masked as forecast target
+  network_drop_ratio: 0.7       # network traffic < 0.7 x 29-day median with cells up -> mask traffic
+
+# Tail percentiles to re-run the analysis with (max-direction KPIs use 100 - p).
+sensitivity:
+  percentiles: [1, 2, 5]

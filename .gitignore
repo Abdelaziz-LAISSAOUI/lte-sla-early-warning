@@ -1,0 +1,12 @@
+# Raw/processed operator data and the anonymization mapping never leave this machine
+data/
+*.xlsx
+*.parquet
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Derived result tables (even anonymized) stay local
+reports/phase*/
