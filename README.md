@@ -16,7 +16,7 @@ cells, 600 days (Aug 2024 – Apr 2026). The raw data is not included in this re
 | 2 | Centralized breach prediction (persistence → LightGBM → GRU), SHAP | ✅ |
 | 3 | Traffic forecast + impact-weighted alert ranking | ✅ |
 | 4 | Action triage (remote vs field) + fix detection | ✅ |
-| 5 | Federated learning, one client per site (Flower) | ⏳ |
+| 5 | Federated learning, one client per site (Flower) | ✅ |
 | 6 | Dashboard | ⏳ |
 
 ## Quick start
@@ -34,6 +34,12 @@ uv run python -u -m lte.train_phase3      # Phase 3 forecast + impact ranking (~
 uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/03_traffic_impact.py
 uv run python -u -m lte.train_phase4      # Phase 4 triage, persistence model, change points (~1 min)
 uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/04_triage_fixes.py
+uv sync --extra fl                         # Flower (only needed for lte.fl.flower_app)
+uv run python -m lte.fl.experiment tune <setup>   # fold-0 validation curves -> reports/phase5/chosen.json
+uv run python -m lte.fl.experiment fold <k>       # k = 0..5, ~1.3 h each on 1 core; run in parallel
+uv run python -m lte.fl.experiment report
+uv run python -m lte.fl.flower_app --rounds 2     # Flower simulation smoke test (19 SuperNodes)
+uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/05_federated.py
 ```
 
 (First time: `uv run python -m ipykernel install --sys-prefix --name lte-kpis`.)
@@ -59,12 +65,16 @@ src/lte/
   triage.py             breach episodes -> incidents, scope, remote/field/escalate rules, persistence features
   fixes.py              change points (PELT), injection test, network events, relapse curve
   train_phase4.py       Phase 4 runner
+  fl/core.py            FedAvg / FedProx / FedAvgM / FedAdam, stateful clients, DP-FedAvg, histogram PR-AUC
+  fl/experiment.py      Phase 5 tuning, per-fold runs, report, DP sweep
+  fl/flower_app.py      Flower ClientApp / ServerApp around the same client code
   plotting.py           shared chart style
 notebooks/01_eda.py     EDA (jupytext; .ipynb is generated)
 notebooks/02_breach_model.py  Phase 2 results, SHAP, sensitivity
 notebooks/03_traffic_impact.py  Phase 3 forecast accuracy, intervals, impact ranking
 notebooks/04_triage_fixes.py    Phase 4 triage, dispatch timing, relapse, change points
-reports/phase2..4/      metrics tables (CSV)
+notebooks/05_federated.py       Phase 5 federated vs local vs centralized, per site, DP
+reports/phase2..5/      metrics tables (CSV)
 reports/figures/        exported charts
 tests/                  unit tests
 ```
@@ -187,6 +197,37 @@ third still do, after 10 days 21 %. Keep tickets in monitoring for ~10 clean day
   on 64 cells across all 19 sites on 20 Oct 2024 (a core/transport-side change); RRC setup degraded on
   26 cells on 31 Mar 2026.
 
+## Phase 5 results: federated learning, one client per site
+
+19 clients (one per site, 6 cells each), all in every round. Model: the Phase 2 multi-task GRU (32 k
+parameters). Sites share only weights, label counts (for class weighting) and binned score histograms
+(for PR-AUC); settings chosen once on fold 0's validation window, then fixed. Same 6 test folds as Phase 2.
+
+| Mean PR-AUC over 8 KPIs | All cells (y7) | New degradations (onset7) | New degradations warned |
+|---|---|---|---|
+| Centralized (data pooled) | **0.516** | **0.233** | 49 % |
+| Local only (each site alone) | 0.421 | 0.202 | 46 % |
+| FedAvg | 0.430 | 0.186 | 45 % |
+| **FedProx** (μ = 0.01) | **0.473** | 0.202 | 47 % |
+| **FedAvg + per-site fine-tune** | 0.435 | **0.212** | **50 %** |
+
+- FedProx recovers ~55 % of the gap between local-only and centralized on the all-cells list; per-site
+  fine-tuning matches the centralized model's early-warning rate. Plain FedAvg alone is not enough: on
+  early warning it is worse than local-only.
+- Federated + fine-tune beats the site's own model on **17 of 19 sites**. Mid-sized sites gain most
+  (e.g. SITE_16 0.24 → 0.34); the largest site has enough data alone.
+- Site heterogeneity is the obstacle: FedAvg needs ~24 rounds for what centralized training reaches in
+  3 epochs. Keeping each site's Adam state between rounds was the biggest single fix (found by
+  tuning; a single-client FedAvg run reproduces centralized training exactly, ruling out a bug).
+- Communication: 3–4 MB uploaded per site per training run. For these daily aggregates, shipping the data
+  would be cheaper (0.4 MB/site), so the argument here is confidentiality; on 15-minute counters it would
+  also be bandwidth.
+- **Site-level differential privacy is not viable with 19 sites:** clipping is free, but noise for any
+  meaningful ε (≈ 5–30) cuts PR-AUC from 0.39 to 0.08–0.14. Secure aggregation is the practical next step.
+- The same client code runs in a **Flower** ClientApp/ServerApp (FedProx strategy); smoke-tested in
+  Flower's simulation runtime with 19 SuperNodes. The experiments use an in-process engine with the same
+  maths for speed and determinism.
+
 ## Assumptions & limitations
 
 - **SLA thresholds are not the contractual ones.** They are baseline percentiles
@@ -197,7 +238,8 @@ third still do, after 10 days 21 %. Keep tickets in monitoring for ~10 clean day
 - **Partial network.** 19 sites, not the whole country.
 - **Remote-vs-field triage is rule-based**, derived from breach scope, not from real trouble
   tickets; change points show *that* a level shifted, not *why*.
-- **Federated clients are simulated** (one per site) on a single machine.
+- **Federated clients are simulated** (one per site) on a single machine; round counts and learning
+  rates were tuned on a single validation window (fold 0), which over-rated per-site fine-tuning.
 - Some Islamic holiday dates are unverified (±1 day); see `src/lte/holidays.py`.
 - Traffic unit is as exported ("Gb"); not confirmed whether gigabits or gigabytes.
 

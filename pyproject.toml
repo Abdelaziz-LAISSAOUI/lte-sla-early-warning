@@ -16,6 +16,11 @@ dependencies = [
     "ruptures>=1.1.10",
 ]
 
+[project.optional-dependencies]
+fl = [
+    "flwr[simulation]>=1.20",
+]
+
 [dependency-groups]
 dev = ["pytest>=8", "jupytext>=1.16", "nbconvert>=7", "ipykernel>=6"]
 
