@@ -17,7 +17,7 @@ cells, 600 days (Aug 2024 – Apr 2026). The raw data is not included in this re
 | 3 | Traffic forecast + impact-weighted alert ranking | ✅ |
 | 4 | Action triage (remote vs field) + fix detection | ✅ |
 | 5 | Federated learning, one client per site (Flower) | ✅ |
-| 6 | Dashboard | ⏳ |
+| 6 | Dashboard | ✅ |
 
 ## Quick start
 
@@ -40,6 +40,9 @@ uv run python -m lte.fl.experiment fold <k>       # k = 0..5, ~1.3 h each on 1 c
 uv run python -m lte.fl.experiment report
 uv run python -m lte.fl.flower_app --rounds 2     # Flower simulation smoke test (19 SuperNodes)
 uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/05_federated.py
+uv sync --extra dashboard
+uv run python -m lte.dashboard.build              # precompute the dashboard bundle (~1 min)
+uv run streamlit run src/lte/dashboard/app.py     # http://localhost:8501
 ```
 
 (First time: `uv run python -m ipykernel install --sys-prefix --name lte-kpis`.)
@@ -68,6 +71,8 @@ src/lte/
   fl/core.py            FedAvg / FedProx / FedAvgM / FedAdam, stateful clients, DP-FedAvg, histogram PR-AUC
   fl/experiment.py      Phase 5 tuning, per-fold runs, report, DP sweep
   fl/flower_app.py      Flower ClientApp / ServerApp around the same client code
+  dashboard/build.py    bundle of out-of-fold alerts, SHAP reasons, forecasts, incidents for the app
+  dashboard/app.py      Streamlit dashboard
   plotting.py           shared chart style
 notebooks/01_eda.py     EDA (jupytext; .ipynb is generated)
 notebooks/02_breach_model.py  Phase 2 results, SHAP, sensitivity
@@ -227,6 +232,25 @@ parameters). Sites share only weights, label counts (for class weighting) and bi
 - The same client code runs in a **Flower** ClientApp/ServerApp (FedProx strategy); smoke-tested in
   Flower's simulation runtime with 19 SuperNodes. The experiments use an in-process engine with the same
   maths for speed and determinism.
+
+## Phase 6: dashboard
+
+A Streamlit app for the optimization team that **replays the backtest period day by day**: pick a date
+and it shows what the models produced that evening, from out-of-fold predictions and data up to that day
+only. An *evaluation mode* toggle reveals what happened in the next 7 days.
+
+- **Alerts:** new-risk list (healthy cells) or all-cells list, ranked by probability or by impact
+  (P × forecast traffic), with the likely action if the breach happens (remote / field / escalate and why)
+  and the top SHAP drivers in plain words (last fold).
+- **Incidents:** active incidents with scope, rule-based action, P(lasts ≥ 3 days) and a dispatch
+  recommendation with an adjustable threshold; a monitoring list of recently fixed problems (relapse watch).
+- **Cell drill-down:** KPI vs SLA threshold with breaches and detected level shifts, the model's risk
+  history, and the 7-day traffic forecast with its 80 % interval.
+- **Network:** per-site breach heatmap and the network-wide level shifts detected so far.
+- **Model performance:** backtest summary (Phase 2 and Phase 5).
+
+It reads only the local, gitignored `data/processed/dashboard/` bundle. It is not deployed anywhere:
+the data is under NDA.
 
 ## Assumptions & limitations
 
