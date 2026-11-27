@@ -14,7 +14,7 @@ cells, 600 days (Aug 2024 – Apr 2026). The raw data is not included in this re
 | 0 | Environment, anonymization, project structure | ✅ |
 | 1 | Cleaning, SLA labels, leakage-safe backtest, EDA | ✅ |
 | 2 | Centralized breach prediction (persistence → LightGBM → GRU), SHAP | ✅ |
-| 3 | Traffic forecast + impact-weighted alert ranking | ⏳ |
+| 3 | Traffic forecast + impact-weighted alert ranking | ✅ |
 | 4 | Action triage (remote vs field) + fix detection | ⏳ |
 | 5 | Federated learning, one client per site (Flower) | ⏳ |
 | 6 | Dashboard | ⏳ |
@@ -30,6 +30,8 @@ uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/01_eda.py
 uv run python -u -m lte.train_phase2      # Phase 2 experiments (~50 min on 4 CPU cores)
 uv run python -m lte.train_phase2 --percentile 5 --tag p5 --models baselines lgbm   # threshold sensitivity
 uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/02_breach_model.py
+uv run python -u -m lte.train_phase3      # Phase 3 forecast + impact ranking (~3 min; needs Phase 2 preds)
+uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/03_traffic_impact.py
 ```
 
 (First time: `uv run python -m ipykernel install --sys-prefix --name lte-kpis`.)
@@ -50,10 +52,13 @@ src/lte/
   models/gru.py         multi-task GRU over 28-day sequences (all 9 targets in one network)
   evaluate.py           PR-AUC, alert-budget recall, onset-event warning rate and lead time
   train_phase2.py       rolling-origin experiment runner
+  forecast.py           1-7 day traffic forecast rows (log ratio to the cell's level), baselines, WAPE
+  train_phase3.py       forecast backtest, conformal intervals, impact-weighted ranking
   plotting.py           shared chart style
 notebooks/01_eda.py     EDA (jupytext; .ipynb is generated)
 notebooks/02_breach_model.py  Phase 2 results, SHAP, sensitivity
-reports/phase2/         metrics tables (CSV)
+notebooks/03_traffic_impact.py  Phase 3 forecast accuracy, intervals, impact ranking
+reports/phase2/, phase3/  metrics tables (CSV)
 reports/figures/        exported charts
 tests/                  unit tests
 ```
@@ -119,6 +124,32 @@ where the cell appeared on a daily list of the 5 highest-risk healthy cells in t
   (within-cell correlation ≈ 0).
 - Conclusions hold with the SLA tail at 1 %, 2 % and 5 %. Fold-to-fold spread is large
   (few events per 28-day window), so differences under ~0.03 PR-AUC are not meaningful.
+
+## Phase 3 results: traffic forecast and impact-weighted alerts
+
+**Forecast** (daily DL traffic per cell, 1–7 days ahead, one global LightGBM, same 6 folds):
+
+| | Same weekday last week | Mean of 4 same weekdays | 28-day median | **LightGBM** |
+|---|---|---|---|---|
+| WAPE, all horizons | 11.8 % | 11.3 % | 11.6 % | **9.7 %** |
+| WAPE, 1 day ahead | 11.7 % | 11.2 % | 11.0 % | **8.5 %** |
+| WAPE, 7 days ahead | 11.9 % | 11.3 % | 12.1 % | **10.5 %** |
+| WAPE, Ramadan days | 10.8 % | 10.3 % | 10.2 % | **7.9 %** |
+
+- 14 % lower error than the best baseline overall, 23 % on Ramadan days (the calendar features know the
+  Ramadan day; lag baselines lag). Barely better around Eid: one Eid al-Fitr in the training data.
+- **Calibrated 80 % interval:** raw 10/90 % quantile models cover only 75 %; conformalized quantile
+  regression (CQR) on the inner validation window brings it to **80.0 %**.
+
+**Impact ranking.** Score = P(breach in 7 d) × forecast traffic over those 7 days. On the new-risk list
+(top 5 healthy cells/day), the share of breach-affected traffic captured rises on most KPIs, e.g.
+availability 14 → 23 %, S1 26 → 32 %, E-RAB estab. 37 → 40 %, at a cost of 2–5 points of incident recall
+on E-RAB drop, UE context release, RRC and S1. Choosing between the two is an operational decision
+(count of incidents vs traffic affected).
+
+**Honest negative:** ranking by P × *current* traffic level gives the same result as P × forecast.
+Over a week, impact is decided by cell size, not by next week's fluctuation. The forecast's value is the
+day-level "Gb at risk" and the interval, not the ranking.
 
 ## Assumptions & limitations
 
