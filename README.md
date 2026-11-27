@@ -13,7 +13,7 @@ cells, 600 days (Aug 2024 – Apr 2026). The raw data is not included in this re
 |---|---|---|
 | 0 | Environment, anonymization, project structure | ✅ |
 | 1 | Cleaning, SLA labels, leakage-safe backtest, EDA | ✅ |
-| 2 | Centralized breach prediction (persistence → LightGBM → GRU), SHAP | ⏳ |
+| 2 | Centralized breach prediction (persistence → LightGBM → GRU), SHAP | ✅ |
 | 3 | Traffic forecast + impact-weighted alert ranking | ⏳ |
 | 4 | Action triage (remote vs field) + fix detection | ⏳ |
 | 5 | Federated learning, one client per site (Flower) | ⏳ |
@@ -27,6 +27,9 @@ cp /path/to/data.xlsx data/raw/data.xlsx  # raw export (not in git)
 uv run python -m lte.pipeline             # -> data/processed/{panel,labels}.parquet
 uv run pytest                             # leakage, label and cleaning tests
 uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/01_eda.py
+uv run python -u -m lte.train_phase2      # Phase 2 experiments (~50 min on 4 CPU cores)
+uv run python -m lte.train_phase2 --percentile 5 --tag p5 --models baselines lgbm   # threshold sensitivity
+uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/02_breach_model.py
 ```
 
 (First time: `uv run python -m ipykernel install --sys-prefix --name lte-kpis`.)
@@ -42,8 +45,15 @@ src/lte/
   labels.py             thresholds, breach flags, y7 / onset7 labels
   backtest.py           rolling-origin folds with a label-horizon gap
   holidays.py           Algerian calendar (weekend, holidays, Ramadan)
+  features.py           139 leak-free tabular features (headroom, trends, breach history, twin/site)
+  models/tabular.py     baselines, logistic regression, LightGBM
+  models/gru.py         multi-task GRU over 28-day sequences (all 9 targets in one network)
+  evaluate.py           PR-AUC, alert-budget recall, onset-event warning rate and lead time
+  train_phase2.py       rolling-origin experiment runner
   plotting.py           shared chart style
 notebooks/01_eda.py     EDA (jupytext; .ipynb is generated)
+notebooks/02_breach_model.py  Phase 2 results, SHAP, sensitivity
+reports/phase2/         metrics tables (CSV)
 reports/figures/        exported charts
 tests/                  unit tests
 ```
@@ -83,6 +93,32 @@ DL traffic volume.
   single-cell (63–82 %): remote configuration first.
 - KPIs form two clusters, accessibility (E-RAB estab./RRC/S1) and retainability
   (E-RAB drop/UE ctx release); traffic is barely related to quality.
+
+## Phase 2 results: early warning on healthy cells (onset7)
+
+Pooled over 6 rolling test folds (Oct 2025 – Apr 2026). "Warned" = share of new degradations
+where the cell appeared on a daily list of the 5 highest-risk healthy cells in the 7 days before.
+
+| KPI | Base rate | Best baseline PR-AUC | Best model PR-AUC | Folds won | Warned (baseline → model) | Median lead |
+|---|---|---|---|---|---|---|
+| E-RAB drop | 1.8 % | 0.12 | **0.26** (LightGBM) | 6/6 | 55 % → **75 %** | 6 d |
+| UE ctx abnormal release | 2.2 % | 0.16 | **0.27** (LightGBM) | 5/6 | 58 % → **68 %** | 7 d |
+| IRAT HO SR | 1.0 % | 0.13 | **0.47** (LightGBM) | 4/6 | 57 % → **76 %** | 5.5 d |
+| RRC setup SR | 2.9 % | 0.37 | **0.42** (LightGBM) | 4/6 | 73 % → **76 %** | 6 d |
+| S1 setup SR | 7.6 % | 0.23 | 0.28 (LightGBM) | 5/6 | 37 % → 42 % | 4 d |
+| Availability | 9.1 % | **0.19** | 0.17 | 2/6 | no gain: outages are sudden | |
+
+- **Where ML helps:** retainability and mobility KPIs (E-RAB drop, UE context release, IRAT), which
+  degrade gradually. SHAP shows 53–79 % of the signal is the KPI *sliding towards its threshold*
+  (7/28-day headroom level and trend) before it crosses.
+- **Where it does not:** availability (power/transmission failures are sudden) and a pooled
+  "any KPI" label. The product should be per-KPI alerts.
+- **GRU** (one network, 9 KPIs) is within 0.055 PR-AUC of LightGBM on every all-cells target and
+  better on two, so it is a credible model to federate in Phase 5.
+- **Rejected hypothesis:** Band-3 traffic share does not explain Band-3 RRC degradation
+  (within-cell correlation ≈ 0).
+- Conclusions hold with the SLA tail at 1 %, 2 % and 5 %. Fold-to-fold spread is large
+  (few events per 28-day window), so differences under ~0.03 PR-AUC are not meaningful.
 
 ## Assumptions & limitations
 

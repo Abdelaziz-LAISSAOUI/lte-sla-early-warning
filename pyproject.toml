@@ -10,6 +10,9 @@ dependencies = [
     "openpyxl>=3.1",
     "pyyaml>=6",
     "matplotlib>=3.8",
+    "lightgbm>=4.3",
+    "scikit-learn>=1.5",
+    "torch>=2.4",
 ]
 
 [dependency-groups]
@@ -24,3 +27,11 @@ packages = ["src/lte"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

@@ -47,16 +47,17 @@ def flag_and_mask(df: pd.DataFrame, outage_cfg: dict) -> pd.DataFrame:
     return out
 
 
-def network_traffic_anomaly(df: pd.DataFrame, drop_ratio: float, window: int = 29) -> pd.Series:
-    """Flag dates whose network-wide traffic falls below `drop_ratio` x the centred
-    rolling median while cells report as available.
+def network_traffic_anomaly(df: pd.DataFrame, drop_ratio: float, window: int = 28) -> pd.Series:
+    """Flag dates whose network-wide traffic falls below `drop_ratio` x the median of
+    the previous `window` days. Trailing (not centred) so the flag never depends on
+    future data - masked traffic feeds the model features.
 
     Example: 17-18 Jan 2026 carried 29% / 56% of normal traffic with 100% availability
     and normal quality KPIs - a collection gap or a non-RAN event. Ratio KPIs remain
     valid, so only the traffic target is masked.
     """
     net = df.groupby("date")[TRAFFIC].sum()
-    ratio = net / net.rolling(window, center=True, min_periods=window // 3).median()
+    ratio = net / net.shift(1).rolling(window, min_periods=window // 4).median()
     bad_dates = ratio.index[ratio < drop_ratio]
     return df["date"].isin(bad_dates)
 
