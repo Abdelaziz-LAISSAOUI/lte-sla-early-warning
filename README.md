@@ -15,7 +15,7 @@ cells, 600 days (Aug 2024 – Apr 2026). The raw data is not included in this re
 | 1 | Cleaning, SLA labels, leakage-safe backtest, EDA | ✅ |
 | 2 | Centralized breach prediction (persistence → LightGBM → GRU), SHAP | ✅ |
 | 3 | Traffic forecast + impact-weighted alert ranking | ✅ |
-| 4 | Action triage (remote vs field) + fix detection | ⏳ |
+| 4 | Action triage (remote vs field) + fix detection | ✅ |
 | 5 | Federated learning, one client per site (Flower) | ⏳ |
 | 6 | Dashboard | ⏳ |
 
@@ -32,6 +32,8 @@ uv run python -m lte.train_phase2 --percentile 5 --tag p5 --models baselines lgb
 uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/02_breach_model.py
 uv run python -u -m lte.train_phase3      # Phase 3 forecast + impact ranking (~3 min; needs Phase 2 preds)
 uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/03_traffic_impact.py
+uv run python -u -m lte.train_phase4      # Phase 4 triage, persistence model, change points (~1 min)
+uv run jupytext --to ipynb --set-kernel lte-kpis --execute notebooks/04_triage_fixes.py
 ```
 
 (First time: `uv run python -m ipykernel install --sys-prefix --name lte-kpis`.)
@@ -54,11 +56,15 @@ src/lte/
   train_phase2.py       rolling-origin experiment runner
   forecast.py           1-7 day traffic forecast rows (log ratio to the cell's level), baselines, WAPE
   train_phase3.py       forecast backtest, conformal intervals, impact-weighted ranking
+  triage.py             breach episodes -> incidents, scope, remote/field/escalate rules, persistence features
+  fixes.py              change points (PELT), injection test, network events, relapse curve
+  train_phase4.py       Phase 4 runner
   plotting.py           shared chart style
 notebooks/01_eda.py     EDA (jupytext; .ipynb is generated)
 notebooks/02_breach_model.py  Phase 2 results, SHAP, sensitivity
 notebooks/03_traffic_impact.py  Phase 3 forecast accuracy, intervals, impact ranking
-reports/phase2/, phase3/  metrics tables (CSV)
+notebooks/04_triage_fixes.py    Phase 4 triage, dispatch timing, relapse, change points
+reports/phase2..4/      metrics tables (CSV)
 reports/figures/        exported charts
 tests/                  unit tests
 ```
@@ -151,6 +157,36 @@ on E-RAB drop, UE context release, RRC and S1. Choosing between the two is an op
 Over a week, impact is decided by cell size, not by next week's fluctuation. The forecast's value is the
 day-level "Gb at risk" and the interval, not the ranking.
 
+## Phase 4 results: triage, dispatch timing, fix detection
+
+**Incidents and triage.** 3,749 cell-level breach episodes merge into 2,117 incidents (cells of a site
+breaking together = one ticket). Rules on breach *scope* (cell / band / sector / site / network) assign
+an action: **75 % remote, 23 % field, 2.5 % escalate**. There are no trouble tickets, so the rules are
+standard RAN practice kept in one editable function, not labels learned from the operator.
+
+**Should a technician go today?** 55 % of field incidents clear within a day. A model scored on the
+first day predicts whether an incident will last ≥ 3 days:
+
+| | PR-AUC (base rate 0.25) | Self-clearing incidents held, acting on 90 % of persistent ones day 1 |
+|---|---|---|
+| KPI base rate | 0.29 | 14 % |
+| Site's own history | 0.35 | 27 % (0 % at 95 %: tied scores) |
+| **LightGBM** | **0.53** | 23 % (47 % at 80 % sensitivity) |
+
+Strongest signal: how chronic the cell already is (breach days in the last 28 days).
+
+**When to close a ticket.** 73 % of persistent problems relapse within 14 days; after 7 clean days a
+third still do, after 10 days 21 %. Keep tickets in monitoring for ~10 clean days.
+
+**Fix and change detection** (PELT change points on KPI headroom, `ruptures`):
+- Validated by injecting synthetic steps into the real series: 2σ steps found 67 % of the time,
+  3σ steps 90 %, usually within a day.
+- 44 % of long degradations (≥ 7 days) end with an improving step (6 % expected by chance): the
+  signature of an intervention rather than a drift.
+- 16 network-wide level shifts, thresholded with a permutation test. Largest: S1 setup success improved
+  on 64 cells across all 19 sites on 20 Oct 2024 (a core/transport-side change); RRC setup degraded on
+  26 cells on 31 Mar 2026.
+
 ## Assumptions & limitations
 
 - **SLA thresholds are not the contractual ones.** They are baseline percentiles
@@ -159,8 +195,8 @@ day-level "Gb at risk" and the interval, not the ranking.
 - **Daily aggregates only.** The source produces 15-minute counters; busy-hour behaviour
   and intra-day effects (e.g. Ramadan night traffic) are invisible here.
 - **Partial network.** 19 sites, not the whole country.
-- **Remote-vs-field labels will be rule-based**, derived from breach scope, not from real
-  trouble tickets.
+- **Remote-vs-field triage is rule-based**, derived from breach scope, not from real trouble
+  tickets; change points show *that* a level shifted, not *why*.
 - **Federated clients are simulated** (one per site) on a single machine.
 - Some Islamic holiday dates are unverified (±1 day); see `src/lte/holidays.py`.
 - Traffic unit is as exported ("Gb"); not confirmed whether gigabits or gigabytes.

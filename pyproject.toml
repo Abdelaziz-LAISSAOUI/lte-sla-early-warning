@@ -13,6 +13,7 @@ dependencies = [
     "lightgbm>=4.3",
     "scikit-learn>=1.5",
     "torch>=2.4",
+    "ruptures>=1.1.10",
 ]
 
 [dependency-groups]
