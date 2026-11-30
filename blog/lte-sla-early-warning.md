@@ -325,8 +325,6 @@ is another reason to focus on `onset7`.
 
 ### Are breaches concentrated?
 
-![Top offender cells: share of days breaching each KPI](figures/05_top_offenders_heatmap.png)
-
 Yes. **Two or three cells hold half of all breach days** for E-RAB drop, E-RAB establishment, RRC and
 IRAT. One site, which I call SITE_19, dominates. Availability, intra-frequency handover and S1 breaches
 are more spread out (8–26 cells make up half). This justifies giving the models each cell's own breach
@@ -536,8 +534,6 @@ quantile models are over-confident.
 I fixed this with **conformalized quantile regression (CQR)** [9]. On the validation window, measure how
 far actual values fall outside the range, take the 80th percentile of that distance, and widen the
 range by that margin. Pooled coverage became **80.0 %**.
-
-![One cell's forecast with its 80 % interval](figures/12_forecast_example.png)
 
 ### Impact ranking
 

@@ -10,3 +10,6 @@ __pycache__/
 
 # Derived result tables (even anonymized) stay local
 reports/phase*/
+# Figures that show per-cell data stay local
+**/figures/05_top_offenders_heatmap.png
+**/figures/12_forecast_example.png
